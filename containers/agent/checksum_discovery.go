@@ -30,6 +30,7 @@ var (
 	checksumStartOpts struct {
 		kubeconfig          string
 		osImageDir          string
+		osImage             string
 		provServerName      string
 		provServerNamespace string
 	}
@@ -38,6 +39,7 @@ var (
 func init() {
 	rootCmd.AddCommand(checksumStartCmd)
 	checksumStartCmd.PersistentFlags().StringVar(&checksumStartOpts.osImageDir, "os-image-dir", "", "OS image directory on the associated host")
+	checksumStartCmd.PersistentFlags().StringVar(&checksumStartOpts.osImage, "os-image", "", "OS image file name to find the checksum for")
 	checksumStartCmd.PersistentFlags().StringVar(&checksumStartOpts.provServerName, "prov-server-name", "", "Provisioning server resource name")
 	checksumStartCmd.PersistentFlags().StringVar(&checksumStartOpts.provServerNamespace, "prov-server-namespace", "", "Provisioning server resource namespace")
 }
@@ -59,6 +61,14 @@ func runChecksumStartCmd(_ *cobra.Command, _ []string) {
 			glog.Fatalf("os-image-dir is required")
 		}
 		checksumStartOpts.osImageDir = dir
+	}
+
+	if checksumStartOpts.osImage == "" {
+		image, ok := os.LookupEnv("OS_IMAGE")
+		if !ok || image == "" {
+			glog.Fatalf("os-image is required")
+		}
+		checksumStartOpts.osImage = image
 	}
 
 	if checksumStartOpts.provServerName == "" {
@@ -94,9 +104,6 @@ func runChecksumStartCmd(_ *cobra.Command, _ []string) {
 
 	provServerClient := dClient.Resource(openstackProvisionServerGVR)
 
-	checksumFileName := ""
-	var checksumType metal3v1.ChecksumType
-
 	// First get the checksum data
 	dir, err := os.Open(checksumStartOpts.osImageDir)
 
@@ -111,22 +118,7 @@ func runChecksumStartCmd(_ *cobra.Command, _ []string) {
 		panic(err.Error())
 	}
 
-	for _, item := range items {
-		// Crude mechanism for detecting both the checksum file and its type
-		if strings.Contains(item, "md5") {
-			checksumFileName = item
-			checksumType = metal3v1.MD5
-			break
-		} else if strings.Contains(item, "sha256") {
-			checksumFileName = item
-			checksumType = metal3v1.SHA256
-			break
-		} else if strings.Contains(item, "sha512") {
-			checksumFileName = item
-			checksumType = metal3v1.SHA512
-			break
-		}
-	}
+	checksumFileName, checksumType := findChecksum(items, checksumStartOpts.osImage)
 
 	if checksumFileName == "" {
 		panic(fmt.Errorf("%w in %s", ErrOSImageNotFound, checksumStartOpts.osImageDir))
@@ -169,4 +161,63 @@ func runChecksumStartCmd(_ *cobra.Command, _ []string) {
 	}
 
 	glog.V(0).Info("Shutting down ChecksumDiscoveryAgent")
+}
+
+func findChecksum(items []string, image string) (string, metal3v1.ChecksumType) {
+	for _, item := range items {
+		remainder, ok := strings.CutPrefix(item, image+".")
+		if !ok {
+			continue
+		}
+		if checksumType, ok := checksumTypeAtStart(remainder); ok {
+			return item, checksumType
+		}
+	}
+
+	for _, item := range items {
+		if item == image || isDerivedFromAnotherFile(item, items) {
+			continue
+		}
+		if checksumType, ok := checksumTypeFor(item); ok {
+			return item, checksumType
+		}
+	}
+
+	return "", ""
+}
+
+func isDerivedFromAnotherFile(fileName string, items []string) bool {
+	for _, item := range items {
+		if item != fileName && strings.HasPrefix(fileName, item+".") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func checksumTypeFor(fileName string) (metal3v1.ChecksumType, bool) {
+	switch {
+	case strings.Contains(fileName, "md5"):
+		return metal3v1.MD5, true
+	case strings.Contains(fileName, "sha256"):
+		return metal3v1.SHA256, true
+	case strings.Contains(fileName, "sha512"):
+		return metal3v1.SHA512, true
+	}
+
+	return "", false
+}
+
+func checksumTypeAtStart(remainder string) (metal3v1.ChecksumType, bool) {
+	switch {
+	case strings.HasPrefix(remainder, "md5"):
+		return metal3v1.MD5, true
+	case strings.HasPrefix(remainder, "sha256"):
+		return metal3v1.SHA256, true
+	case strings.HasPrefix(remainder, "sha512"):
+		return metal3v1.SHA512, true
+	}
+
+	return "", false
 }
