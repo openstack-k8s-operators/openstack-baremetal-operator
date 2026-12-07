@@ -329,8 +329,8 @@ func BaremetalHostDeprovision(
 
 	// Also remove userdata and networkdata secrets
 	for _, secret := range []string{
-		fmt.Sprintf(CloudInitUserDataSecretName, instance.Name, bmhStatus.BmhRef),
-		fmt.Sprintf(CloudInitNetworkDataSecretName, instance.Name, bmhStatus.BmhRef),
+		fmt.Sprintf(CloudInitUserDataSecretName, instance.Name, bmhStatus.Hostname),
+		fmt.Sprintf(CloudInitNetworkDataSecretName, instance.Name, bmhStatus.Hostname),
 	} {
 		err = oko_secret.DeleteSecretsWithName(
 			ctx,
