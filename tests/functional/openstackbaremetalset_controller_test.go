@@ -1298,4 +1298,64 @@ var _ = Describe("BaremetalSet Test", func() {
 			)
 		})
 	})
+
+	When("A BaremetalSet hostname differs from its BaremetalHost name", func() {
+		var remoteBmhName types.NamespacedName
+
+		BeforeEach(func() {
+			remoteBmhName = types.NamespacedName{
+				Name:      "worker-0",
+				Namespace: namespace,
+			}
+
+			DeferCleanup(th.DeleteInstance, CreateBaremetalHost(remoteBmhName))
+			Eventually(func(g Gomega) {
+				bmh := GetBaremetalHost(remoteBmhName)
+				bmh.Status.Provisioning.State = metal3v1.StateAvailable
+				g.Expect(th.K8sClient.Status().Update(th.Ctx, bmh)).To(Succeed())
+			}, th.Timeout, th.Interval).Should(Succeed())
+
+			DeferCleanup(th.DeleteInstance, CreateSSHSecret(deploymentSecretName))
+			DeferCleanup(th.DeleteInstance, CreateBaremetalSet(baremetalSetName, PassThroughBaremetalSetSpec(remoteBmhName)))
+		})
+
+		It("Should delete the cloudinit secrets when the host is deprovisioned", func() {
+			userDataSecretName := types.NamespacedName{
+				Name:      strings.Join([]string{baremetalSetName.Name, "cloudinit-userdata", "compute-0"}, "-"),
+				Namespace: namespace,
+			}
+			networkDataSecretName := types.NamespacedName{
+				Name:      strings.Join([]string{baremetalSetName.Name, "cloudinit-networkdata", "compute-0"}, "-"),
+				Namespace: namespace,
+			}
+
+			Eventually(func(g Gomega) {
+				g.Expect(th.K8sClient.Get(th.Ctx, userDataSecretName, &corev1.Secret{})).To(Succeed())
+				g.Expect(th.K8sClient.Get(th.Ctx, networkDataSecretName, &corev1.Secret{})).To(Succeed())
+			}, th.Timeout, th.Interval).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				instance := &baremetalv1.OpenStackBaremetalSet{}
+				g.Expect(th.K8sClient.Get(th.Ctx, baremetalSetName, instance)).To(Succeed())
+				instance.Spec.BaremetalHosts = map[string]baremetalv1.InstanceSpec{}
+				g.Expect(th.K8sClient.Update(th.Ctx, instance)).To(Succeed())
+			}, th.Timeout, th.Interval).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				bmh := GetBaremetalHost(remoteBmhName)
+				g.Expect(bmh.Spec.ConsumerRef).To(BeNil())
+			}, th.Timeout, th.Interval).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				g.Expect(GetBaremetalSet(baremetalSetName).Status.BaremetalHosts).ToNot(HaveKey("compute-0"))
+			}, th.Timeout, th.Interval).Should(Succeed())
+
+			Eventually(func(g Gomega) {
+				g.Expect(k8s_errors.IsNotFound(
+					th.K8sClient.Get(th.Ctx, userDataSecretName, &corev1.Secret{}))).To(BeTrue())
+				g.Expect(k8s_errors.IsNotFound(
+					th.K8sClient.Get(th.Ctx, networkDataSecretName, &corev1.Secret{}))).To(BeTrue())
+			}, th.Timeout, th.Interval).Should(Succeed())
+		})
+	})
 })
