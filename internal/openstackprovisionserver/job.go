@@ -43,6 +43,7 @@ func ChecksumJob(
 
 	envVars := map[string]env.Setter{}
 	envVars["OS_IMAGE_DIR"] = env.SetValue(*instance.Spec.OSImageDir)
+	envVars["OS_IMAGE"] = env.SetValue(instance.Spec.OSImage)
 	envVars["PROV_SERVER_NAME"] = env.SetValue(instance.Name)
 	envVars["PROV_SERVER_NAMESPACE"] = env.SetValue(instance.Namespace)
 

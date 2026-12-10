@@ -416,6 +416,7 @@ func (r *OpenStackProvisionServerReconciler) reconcileNormal(ctx context.Context
 	// If the deployment is not ready, we should not have anything set for the localImageURL,
 	// but if it is ready we will set localImageURL properly below
 	instance.Status.LocalImageURL = ""
+	instance.Status.LocalImageChecksumURL = ""
 
 	// Define a new Deployment object
 	depl := deployment.NewDeployment(
@@ -722,6 +723,10 @@ func (r *OpenStackProvisionServerReconciler) getProvisioningInterface(
 
 func (r *OpenStackProvisionServerReconciler) getLocalImageURL(
 	ctx context.Context, helper *helper.Helper, instance *baremetalv1.OpenStackProvisionServer, filename string) (string, error) {
+	if filename == "" {
+		return "", nil
+	}
+
 	host := instance.Status.ProvisionIP
 	if host == "" {
 		serviceLabels := labels.GetLabels(instance, openstackprovisionserver.AppLabel, map[string]string{
