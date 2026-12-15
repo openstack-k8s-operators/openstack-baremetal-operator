@@ -22,6 +22,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -32,13 +33,16 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
+	"github.com/openstack-k8s-operators/openstack-baremetal-operator/api/namespaces"
 	baremetalv1beta1 "github.com/openstack-k8s-operators/openstack-baremetal-operator/api/v1beta1"
 	"github.com/openstack-k8s-operators/openstack-baremetal-operator/internal/controller"
 	webhookv1beta1 "github.com/openstack-k8s-operators/openstack-baremetal-operator/internal/webhook/v1beta1"
@@ -194,7 +198,69 @@ func main() {
 		})
 	}
 
+	// CVE-2026-133354 / RHSB-2026-022: restrict the namespaces this manager
+	// caches and reconciles to the admin-controlled
+	// OPENSTACK_ALLOWED_NAMESPACES list. Custom resources in any other
+	// namespace are never cached and therefore never reconciled: the minted
+	// RBAC, the hostNetwork provision-server pods and the BareMetalHost
+	// provisioning are only ever performed for namespaces an admin
+	// explicitly opted in. There is deliberately no value that restores
+	// watching every namespace: that is the configuration the CVE describes.
+	allowed := namespaces.AllowedNamespaces()
+	if allowed.Fallback {
+		setupLog.Info(namespaces.AllowedEnvVar + " is unset or invalid: falling back to " +
+			"the control-plane namespace only; custom resources in any other " +
+			"namespace will not be reconciled")
+	}
+	if len(allowed.Dropped) > 0 {
+		setupLog.Info("ignoring invalid "+namespaces.AllowedEnvVar+" entries",
+			"dropped", strings.Join(allowed.Dropped, ","))
+	}
+	bmhNamespaces := namespaces.BmhNamespaces()
+	if bmhNamespaces.Fallback {
+		setupLog.Info(namespaces.BmhEnvVar + " is unset or invalid: falling back to " +
+			namespaces.BmhDefault + "; BareMetalHosts in any other namespace will " +
+			"not be reconciled")
+	}
+	if len(bmhNamespaces.Dropped) > 0 {
+		setupLog.Info("ignoring invalid "+namespaces.BmhEnvVar+" entries",
+			"dropped", strings.Join(bmhNamespaces.Dropped, ","))
+	}
+
+	// BareMetalHosts - and the userdata/networkdata Secrets rendered for
+	// them - live in the OPENSTACK_BMH_NAMESPACES namespaces while the
+	// custom resources live in the OPENSTACK_ALLOWED_NAMESPACES ones, so
+	// every watched type is cached for the union of both lists. The two
+	// custom resource types themselves are pinned to the allowed namespaces
+	// only, so a custom resource in a BMH namespace is never reconciled.
+	unionNamespaces := map[string]cache.Config{}
+	for _, ns := range allowed.Names {
+		unionNamespaces[ns] = cache.Config{}
+	}
+	for _, ns := range bmhNamespaces.Names {
+		unionNamespaces[ns] = cache.Config{}
+	}
+	crNamespaces := make(map[string]cache.Config, len(allowed.Names))
+	for _, ns := range allowed.Names {
+		crNamespaces[ns] = cache.Config{}
+	}
+	cacheOptions := cache.Options{
+		DefaultNamespaces: unionNamespaces,
+		ByObject: map[client.Object]cache.ByObject{
+			&baremetalv1beta1.OpenStackBaremetalSet{}:    {Namespaces: crNamespaces},
+			&baremetalv1beta1.OpenStackProvisionServer{}: {Namespaces: crNamespaces},
+		},
+	}
+	effectiveNamespaces := make([]string, 0, len(unionNamespaces))
+	for ns := range unionNamespaces {
+		effectiveNamespaces = append(effectiveNamespaces, ns)
+	}
+	sort.Strings(effectiveNamespaces)
+	setupLog.Info("Restricting watches to allowed namespaces",
+		"namespaces", strings.Join(effectiveNamespaces, ","))
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+		Cache:                  cacheOptions,
 		Scheme:                 scheme,
 		Metrics:                metricsServerOptions,
 		WebhookServer:          webhookServer,
