@@ -68,6 +68,28 @@ spec:
         image: controller:latest
         name: manager
         ports: []
+        # CVE-2026-133354 / RHSB-2026-022: only reconcile custom resources in
+        # admin-controlled namespaces. Comma-separated list of namespace
+        # names. There is no value that disables the restriction: watching
+        # every namespace is the configuration the CVE describes. Unset or
+        # invalid values fall back to the control-plane namespace
+        # "openstack", in which case custom resources in any other namespace
+        # are NOT reconciled - the effective list is logged at startup.
+        env:
+        - name: OPENSTACK_ALLOWED_NAMESPACES
+          value: openstack
+        # Comma-separated list of namespaces metal3 BareMetalHosts may be
+        # selected from via spec.bmhNamespace. Unset or invalid values fall
+        # back to the Metal3 namespace "openshift-machine-api" (the
+        # spec.bmhNamespace CRD default). Namespaces listed in
+        # OPENSTACK_ALLOWED_NAMESPACES are valid BMH namespaces too
+        # (install_yamls keeps BMHs in the control-plane namespace). The
+        # operator only ever touches BareMetalHosts - and the secrets it
+        # renders for them - in the listed namespaces; spec.bmhNamespace
+        # values outside the two lists are rejected by both the validating
+        # webhook and the controller.
+        - name: OPENSTACK_BMH_NAMESPACES
+          value: openshift-machine-api
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

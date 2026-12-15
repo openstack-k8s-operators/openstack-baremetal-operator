@@ -2,6 +2,7 @@ package functional
 
 import (
 	"errors"
+	"os"
 
 	metal3v1 "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	. "github.com/onsi/ginkgo/v2" //revive:disable:dot-imports
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/openstack-k8s-operators/lib-common/modules/common/annotations"
+	"github.com/openstack-k8s-operators/openstack-baremetal-operator/api/namespaces"
 	baremetalv1 "github.com/openstack-k8s-operators/openstack-baremetal-operator/api/v1beta1"
 	webhookv1beta1 "github.com/openstack-k8s-operators/openstack-baremetal-operator/internal/webhook/v1beta1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -165,7 +167,7 @@ var _ = Describe("OpenStackBaremetalSet Webhook", func() {
 			}, th.Timeout, th.Interval).Should(Succeed())
 		})
 
-		It("It should not fail even with insufficient BMHs when annotation is set", func() {
+		It("It should fail with insufficient BMHs even when the annotation is set", func() {
 			spec := TwoNodeBaremetalSetSpec(baremetalSetName.Namespace)
 			object := DefaultBaremetalSetTemplate(baremetalSetName, spec)
 			metadata := object["metadata"].(map[string]any)
@@ -175,10 +177,16 @@ var _ = Describe("OpenStackBaremetalSet Webhook", func() {
 			unstructuredObj := &unstructured.Unstructured{Object: object}
 			_, err := controllerutil.CreateOrPatch(
 				th.Ctx, th.K8sClient, unstructuredObj, func() error { return nil })
-			Expect(err).ShouldNot(HaveOccurred())
+			Expect(err).Should(HaveOccurred())
+			var statusError *k8s_errors.StatusError
+			Expect(errors.As(err, &statusError)).To(BeTrue())
+			Expect(statusError.ErrStatus.Message).To(
+				ContainSubstring(
+					"unable to find 2 requested BaremetalHosts"),
+			)
 		})
 
-		It("should return a warning when skip-validation annotation is set", func() {
+		It("should not skip validation nor warn when the annotation is set", func() {
 			validator := &webhookv1beta1.OpenStackBaremetalSetCustomValidator{}
 			obj := &baremetalv1.OpenStackBaremetalSet{
 				ObjectMeta: metav1.ObjectMeta{
@@ -190,20 +198,70 @@ var _ = Describe("OpenStackBaremetalSet Webhook", func() {
 				},
 			}
 
+			// The zero-value spec has bmhNamespace "" which is not in the
+			// allowlist: validation runs and rejects the object instead of
+			// being skipped by the annotation.
 			warnings, err := validator.ValidateCreate(th.Ctx, obj)
-			Expect(err).ShouldNot(HaveOccurred())
-			Expect(warnings).To(HaveLen(1))
-			Expect(warnings[0]).To(ContainSubstring(annotations.SkipValidationAnnotation))
+			Expect(err).Should(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(namespaces.BmhEnvVar))
+			Expect(warnings).To(BeEmpty())
 
 			warnings, err = validator.ValidateUpdate(th.Ctx, obj, obj)
-			Expect(err).ShouldNot(HaveOccurred())
-			Expect(warnings).To(HaveLen(1))
-			Expect(warnings[0]).To(ContainSubstring(annotations.SkipValidationAnnotation))
+			Expect(err).Should(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring(namespaces.BmhEnvVar))
+			Expect(warnings).To(BeEmpty())
 
 			warnings, err = validator.ValidateDelete(th.Ctx, obj)
 			Expect(err).ShouldNot(HaveOccurred())
-			Expect(warnings).To(HaveLen(1))
-			Expect(warnings[0]).To(ContainSubstring(annotations.SkipValidationAnnotation))
+			Expect(warnings).To(BeEmpty())
+		})
+	})
+
+	When("When creating BaremetalSet with a bmhNamespace outside the allowlist", func() {
+		BeforeEach(func() {
+			DeferCleanup(th.DeleteInstance, CreateBaremetalHost(bmhName))
+			bmh := GetBaremetalHost(bmhName)
+			Eventually(func(g Gomega) {
+				bmh.Status.Provisioning.State = metal3v1.StateAvailable
+				g.Expect(th.K8sClient.Status().Update(th.Ctx, bmh)).To(Succeed())
+			}, th.Timeout, th.Interval).Should(Succeed())
+		})
+
+		It("It should fail when the bmhNamespace is not allowlisted", func() {
+			// CVE-2026-133354: restrict the allowlists so the custom
+			// resource namespace is in neither of them. The env vars are
+			// read on every validation, so no restart is needed.
+			Expect(os.Setenv(namespaces.BmhEnvVar, secondaryNamespace)).To(Succeed())
+			Expect(os.Unsetenv(namespaces.AllowedEnvVar)).To(Succeed())
+
+			spec := DefaultBaremetalSetSpec(baremetalSetName, false)
+			object := DefaultBaremetalSetTemplate(baremetalSetName, spec)
+			unstructuredObj := &unstructured.Unstructured{Object: object}
+			_, err := controllerutil.CreateOrPatch(
+				th.Ctx, th.K8sClient, unstructuredObj, func() error { return nil })
+			Expect(err).Should(HaveOccurred())
+			var statusError *k8s_errors.StatusError
+			Expect(errors.As(err, &statusError)).To(BeTrue())
+			Expect(statusError.ErrStatus.Message).To(
+				ContainSubstring("not in the " + namespaces.BmhEnvVar +
+					" or " + namespaces.AllowedEnvVar + " allowlists"))
+		})
+
+		It("It should accept a bmhNamespace listed in the allowed custom resource namespaces", func() {
+			// CVE-2026-133354: OPENSTACK_ALLOWED_NAMESPACES namespaces are
+			// valid BMH namespaces too (install_yamls keeps BMHs in the
+			// control-plane namespace), even when they are not listed in
+			// OPENSTACK_BMH_NAMESPACES.
+			Expect(os.Setenv(namespaces.AllowedEnvVar, baremetalSetName.Namespace)).To(Succeed())
+			Expect(os.Setenv(namespaces.BmhEnvVar, secondaryNamespace)).To(Succeed())
+
+			spec := DefaultBaremetalSetSpec(baremetalSetName, false)
+			object := DefaultBaremetalSetTemplate(baremetalSetName, spec)
+			unstructuredObj := &unstructured.Unstructured{Object: object}
+			_, err := controllerutil.CreateOrPatch(
+				th.Ctx, th.K8sClient, unstructuredObj, func() error { return nil })
+			Expect(err).ShouldNot(HaveOccurred())
+			DeferCleanup(th.DeleteInstance, unstructuredObj)
 		})
 	})
 
