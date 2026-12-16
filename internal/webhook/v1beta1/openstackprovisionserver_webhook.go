@@ -20,12 +20,9 @@ package v1beta1
 import (
 	"context"
 	"errors"
-	"fmt"
 
-	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	baremetalv1beta1 "github.com/openstack-k8s-operators/openstack-baremetal-operator/api/v1beta1"
@@ -45,7 +42,7 @@ func SetupOpenStackProvisionServerWebhookWithManager(mgr ctrl.Manager) error {
 	// Set up webhookClient for API webhook functions
 	baremetalv1beta1.SetupWebhookClient(mgr.GetClient())
 
-	return ctrl.NewWebhookManagedBy(mgr).For(&baremetalv1beta1.OpenStackProvisionServer{}).
+	return ctrl.NewWebhookManagedBy(mgr, &baremetalv1beta1.OpenStackProvisionServer{}).
 		WithValidator(&OpenStackProvisionServerCustomValidator{}).
 		WithDefaulter(&OpenStackProvisionServerCustomDefaulter{}).
 		Complete()
@@ -64,15 +61,10 @@ type OpenStackProvisionServerCustomDefaulter struct {
 	// TODO(user): Add more fields as needed for defaulting
 }
 
-var _ webhook.CustomDefaulter = &OpenStackProvisionServerCustomDefaulter{}
+var _ admission.Defaulter[*baremetalv1beta1.OpenStackProvisionServer] = &OpenStackProvisionServerCustomDefaulter{}
 
 // Default implements webhook.CustomDefaulter so a webhook will be registered for the Kind OpenStackProvisionServer.
-func (d *OpenStackProvisionServerCustomDefaulter) Default(_ context.Context, obj runtime.Object) error {
-	openstackprovisionserver, ok := obj.(*baremetalv1beta1.OpenStackProvisionServer)
-
-	if !ok {
-		return fmt.Errorf("%w but got %T", ErrInvalidOpenStackProvisionServerType, obj)
-	}
+func (d *OpenStackProvisionServerCustomDefaulter) Default(_ context.Context, openstackprovisionserver *baremetalv1beta1.OpenStackProvisionServer) error {
 	openstackprovisionserverlog.Info("Defaulting for OpenStackProvisionServer", "name", openstackprovisionserver.GetName())
 
 	// Call the defaulting function from api/v1beta1
@@ -95,14 +87,10 @@ type OpenStackProvisionServerCustomValidator struct {
 	// TODO(user): Add more fields as needed for validation
 }
 
-var _ webhook.CustomValidator = &OpenStackProvisionServerCustomValidator{}
+var _ admission.Validator[*baremetalv1beta1.OpenStackProvisionServer] = &OpenStackProvisionServerCustomValidator{}
 
 // ValidateCreate implements webhook.CustomValidator so a webhook will be registered for the type OpenStackProvisionServer.
-func (v *OpenStackProvisionServerCustomValidator) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	openstackprovisionserver, ok := obj.(*baremetalv1beta1.OpenStackProvisionServer)
-	if !ok {
-		return nil, fmt.Errorf("%w but got %T", ErrInvalidOpenStackProvisionServerType, obj)
-	}
+func (v *OpenStackProvisionServerCustomValidator) ValidateCreate(_ context.Context, openstackprovisionserver *baremetalv1beta1.OpenStackProvisionServer) (admission.Warnings, error) {
 	openstackprovisionserverlog.Info("Validation for OpenStackProvisionServer upon creation", "name", openstackprovisionserver.GetName())
 
 	// Call the validation function from api/v1beta1
@@ -110,11 +98,7 @@ func (v *OpenStackProvisionServerCustomValidator) ValidateCreate(_ context.Conte
 }
 
 // ValidateUpdate implements webhook.CustomValidator so a webhook will be registered for the type OpenStackProvisionServer.
-func (v *OpenStackProvisionServerCustomValidator) ValidateUpdate(_ context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
-	openstackprovisionserver, ok := newObj.(*baremetalv1beta1.OpenStackProvisionServer)
-	if !ok {
-		return nil, fmt.Errorf("%w but got %T", ErrInvalidOpenStackProvisionServerType, newObj)
-	}
+func (v *OpenStackProvisionServerCustomValidator) ValidateUpdate(_ context.Context, oldObj, openstackprovisionserver *baremetalv1beta1.OpenStackProvisionServer) (admission.Warnings, error) {
 	openstackprovisionserverlog.Info("Validation for OpenStackProvisionServer upon update", "name", openstackprovisionserver.GetName())
 
 	// Call the validation function from api/v1beta1
@@ -122,11 +106,7 @@ func (v *OpenStackProvisionServerCustomValidator) ValidateUpdate(_ context.Conte
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type OpenStackProvisionServer.
-func (v *OpenStackProvisionServerCustomValidator) ValidateDelete(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	openstackprovisionserver, ok := obj.(*baremetalv1beta1.OpenStackProvisionServer)
-	if !ok {
-		return nil, fmt.Errorf("%w but got %T", ErrInvalidOpenStackProvisionServerType, obj)
-	}
+func (v *OpenStackProvisionServerCustomValidator) ValidateDelete(_ context.Context, openstackprovisionserver *baremetalv1beta1.OpenStackProvisionServer) (admission.Warnings, error) {
 	openstackprovisionserverlog.Info("Validation for OpenStackProvisionServer upon deletion", "name", openstackprovisionserver.GetName())
 
 	// Call the validation function from api/v1beta1
