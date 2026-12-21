@@ -416,6 +416,7 @@ func (r *OpenStackProvisionServerReconciler) reconcileNormal(ctx context.Context
 	// If the deployment is not ready, we should not have anything set for the localImageURL,
 	// but if it is ready we will set localImageURL properly below
 	instance.Status.LocalImageURL = ""
+	instance.Status.LocalImageChecksumURL = ""
 
 	// Define a new Deployment object
 	depl := deployment.NewDeployment(
@@ -551,6 +552,9 @@ func (r *OpenStackProvisionServerReconciler) reconcileNormal(ctx context.Context
 	if checksumJob.HasChanged() {
 		instance.Status.Hash[baremetalv1.ChecksumHash] = checksumJob.GetHash()
 		r.Log.Info(fmt.Sprintf("Job %s hash added - %s", jobDef.Name, instance.Status.Hash[baremetalv1.ChecksumHash]))
+		// Publish the checksum URL on the next pass, so the checksum filename reported
+		// by the job is read from a cache that has caught up with it
+		return ctrl.Result{RequeueAfter: time.Second * 5}, nil
 	}
 
 	instance.Status.LocalImageChecksumURL, err = r.getLocalImageURL(ctx, helper, instance, instance.Status.OSImageChecksumFilename)
@@ -722,6 +726,10 @@ func (r *OpenStackProvisionServerReconciler) getProvisioningInterface(
 
 func (r *OpenStackProvisionServerReconciler) getLocalImageURL(
 	ctx context.Context, helper *helper.Helper, instance *baremetalv1.OpenStackProvisionServer, filename string) (string, error) {
+	if filename == "" {
+		return "", nil
+	}
+
 	host := instance.Status.ProvisionIP
 	if host == "" {
 		serviceLabels := labels.GetLabels(instance, openstackprovisionserver.AppLabel, map[string]string{
