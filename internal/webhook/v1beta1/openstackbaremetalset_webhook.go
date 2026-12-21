@@ -20,12 +20,9 @@ package v1beta1
 import (
 	"context"
 	"errors"
-	"fmt"
 
-	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"github.com/openstack-k8s-operators/lib-common/modules/common/annotations"
@@ -49,7 +46,7 @@ func SetupOpenStackBaremetalSetWebhookWithManager(mgr ctrl.Manager) error {
 	// Set up webhookClient for API webhook functions
 	baremetalv1beta1.SetupWebhookClient(mgr.GetClient())
 
-	return ctrl.NewWebhookManagedBy(mgr).For(&baremetalv1beta1.OpenStackBaremetalSet{}).
+	return ctrl.NewWebhookManagedBy(mgr, &baremetalv1beta1.OpenStackBaremetalSet{}).
 		WithValidator(&OpenStackBaremetalSetCustomValidator{}).
 		WithDefaulter(&OpenStackBaremetalSetCustomDefaulter{}).
 		Complete()
@@ -68,15 +65,10 @@ type OpenStackBaremetalSetCustomDefaulter struct {
 	// TODO(user): Add more fields as needed for defaulting
 }
 
-var _ webhook.CustomDefaulter = &OpenStackBaremetalSetCustomDefaulter{}
+var _ admission.Defaulter[*baremetalv1beta1.OpenStackBaremetalSet] = &OpenStackBaremetalSetCustomDefaulter{}
 
 // Default implements webhook.CustomDefaulter so a webhook will be registered for the Kind OpenStackBaremetalSet.
-func (d *OpenStackBaremetalSetCustomDefaulter) Default(_ context.Context, obj runtime.Object) error {
-	openstackbaremetalset, ok := obj.(*baremetalv1beta1.OpenStackBaremetalSet)
-
-	if !ok {
-		return fmt.Errorf("%w but got %T", ErrInvalidOpenStackBaremetalSetType, obj)
-	}
+func (d *OpenStackBaremetalSetCustomDefaulter) Default(_ context.Context, openstackbaremetalset *baremetalv1beta1.OpenStackBaremetalSet) error {
 	openstackbaremetalsetlog.Info("Defaulting for OpenStackBaremetalSet", "name", openstackbaremetalset.GetName())
 
 	// No defaulting logic needed as of yet for OpenStackBaremetalSet
@@ -98,14 +90,10 @@ type OpenStackBaremetalSetCustomValidator struct {
 	// TODO(user): Add more fields as needed for validation
 }
 
-var _ webhook.CustomValidator = &OpenStackBaremetalSetCustomValidator{}
+var _ admission.Validator[*baremetalv1beta1.OpenStackBaremetalSet] = &OpenStackBaremetalSetCustomValidator{}
 
 // ValidateCreate implements webhook.CustomValidator so a webhook will be registered for the type OpenStackBaremetalSet.
-func (v *OpenStackBaremetalSetCustomValidator) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	openstackbaremetalset, ok := obj.(*baremetalv1beta1.OpenStackBaremetalSet)
-	if !ok {
-		return nil, fmt.Errorf("%w but got %T", ErrInvalidOpenStackBaremetalSetType, obj)
-	}
+func (v *OpenStackBaremetalSetCustomValidator) ValidateCreate(_ context.Context, openstackbaremetalset *baremetalv1beta1.OpenStackBaremetalSet) (admission.Warnings, error) {
 	openstackbaremetalsetlog.Info("Validation for OpenStackBaremetalSet upon creation", "name", openstackbaremetalset.GetName())
 
 	if annotations.SkipValidation(openstackbaremetalset) {
@@ -118,11 +106,7 @@ func (v *OpenStackBaremetalSetCustomValidator) ValidateCreate(_ context.Context,
 }
 
 // ValidateUpdate implements webhook.CustomValidator so a webhook will be registered for the type OpenStackBaremetalSet.
-func (v *OpenStackBaremetalSetCustomValidator) ValidateUpdate(_ context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
-	openstackbaremetalset, ok := newObj.(*baremetalv1beta1.OpenStackBaremetalSet)
-	if !ok {
-		return nil, fmt.Errorf("%w but got %T", ErrInvalidOpenStackBaremetalSetType, newObj)
-	}
+func (v *OpenStackBaremetalSetCustomValidator) ValidateUpdate(_ context.Context, oldObj, openstackbaremetalset *baremetalv1beta1.OpenStackBaremetalSet) (admission.Warnings, error) {
 	openstackbaremetalsetlog.Info("Validation for OpenStackBaremetalSet upon update", "name", openstackbaremetalset.GetName())
 
 	if annotations.SkipValidation(openstackbaremetalset) {
@@ -135,11 +119,7 @@ func (v *OpenStackBaremetalSetCustomValidator) ValidateUpdate(_ context.Context,
 }
 
 // ValidateDelete implements webhook.CustomValidator so a webhook will be registered for the type OpenStackBaremetalSet.
-func (v *OpenStackBaremetalSetCustomValidator) ValidateDelete(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	openstackbaremetalset, ok := obj.(*baremetalv1beta1.OpenStackBaremetalSet)
-	if !ok {
-		return nil, fmt.Errorf("%w but got %T", ErrInvalidOpenStackBaremetalSetType, obj)
-	}
+func (v *OpenStackBaremetalSetCustomValidator) ValidateDelete(_ context.Context, openstackbaremetalset *baremetalv1beta1.OpenStackBaremetalSet) (admission.Warnings, error) {
 	openstackbaremetalsetlog.Info("Validation for OpenStackBaremetalSet upon deletion", "name", openstackbaremetalset.GetName())
 
 	if annotations.SkipValidation(openstackbaremetalset) {
