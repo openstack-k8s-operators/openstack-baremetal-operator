@@ -20,6 +20,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	metal3v1 "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
+	"github.com/openstack-k8s-operators/openstack-baremetal-operator/api/namespaces"
 	baremetalv1 "github.com/openstack-k8s-operators/openstack-baremetal-operator/api/v1beta1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -61,6 +63,8 @@ var (
 	th                 *TestHelper
 	namespace          string
 	secondaryNamespace string
+
+	baremetalSetReconciler *controllers.OpenStackBaremetalSetReconciler
 )
 
 const (
@@ -167,11 +171,13 @@ var _ = BeforeSuite(func() {
 
 	kclient, err := kubernetes.NewForConfig(cfg)
 	Expect(err).ToNot(HaveOccurred(), "failed to create kclient")
-	err = (&controllers.OpenStackBaremetalSetReconciler{
+	baremetalSetReconciler = &controllers.OpenStackBaremetalSetReconciler{
 		Client:  k8sManager.GetClient(),
 		Scheme:  k8sManager.GetScheme(),
 		Kclient: kclient,
-	}).SetupWithManager(k8sManager)
+		Log:     ctrl.Log.WithName("controller").WithName("OpenStackBaremetalSet"),
+	}
+	err = baremetalSetReconciler.SetupWithManager(k8sManager)
 	Expect(err).ToNot(HaveOccurred())
 
 	err = (&controllers.OpenStackProvisionServerReconciler{
@@ -197,6 +203,16 @@ var _ = BeforeEach(func() {
 
 	secondaryNamespace = uuid.New().String()
 	th.CreateNamespace(secondaryNamespace)
+
+	// CVE-2026-133354: the webhook and the controller only accept
+	// spec.bmhNamespace values listed in OPENSTACK_BMH_NAMESPACES. Point it
+	// at the per-test namespaces (the env var is read on every validation
+	// and reconcile, so per-test namespaces are picked up without a restart).
+	Expect(os.Setenv(
+		namespaces.BmhEnvVar,
+		strings.Join([]string{namespace, secondaryNamespace}, ","),
+	)).To(Succeed())
+
 	// We still request the delete of the Namespace to properly cleanup if
 	// we run the test in an existing cluster.
 	DeferCleanup(th.DeleteNamespace, namespace)

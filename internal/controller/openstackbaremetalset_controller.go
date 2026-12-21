@@ -49,6 +49,7 @@ import (
 	"github.com/openstack-k8s-operators/lib-common/modules/common/labels"
 	oko_secret "github.com/openstack-k8s-operators/lib-common/modules/common/secret"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/util"
+	"github.com/openstack-k8s-operators/openstack-baremetal-operator/api/namespaces"
 	baremetalv1 "github.com/openstack-k8s-operators/openstack-baremetal-operator/api/v1beta1"
 	"github.com/openstack-k8s-operators/openstack-baremetal-operator/internal/openstackbaremetalset"
 )
@@ -178,6 +179,29 @@ func (r *OpenStackBaremetalSetReconciler) Reconcile(ctx context.Context, req ctr
 	}
 	if instance.Status.BaremetalHosts == nil {
 		instance.Status.BaremetalHosts = map[string]baremetalv1.HostStatus{}
+	}
+
+	// CVE-2026-133354 / RHSB-2026-022: never act on an OpenStackBaremetalSet
+	// whose spec.bmhNamespace points outside the admin-configured namespace
+	// allowlists (OPENSTACK_BMH_NAMESPACES or OPENSTACK_ALLOWED_NAMESPACES).
+	// The validating webhook enforces the same contract, but the controller
+	// must not rely on admission alone: without this check a custom resource
+	// could steer the operator at BareMetalHosts (power control, image
+	// provisioning) in a namespace the admin did not opt in. This also guards
+	// the deprovision path, so a disallowed custom resource is left untouched
+	// rather than partially reconciled.
+	if !namespaces.BmhAllowed(instance.Spec.BmhNamespace) {
+		err := fmt.Errorf("spec.bmhNamespace %q is not in the %s or %s allowlists",
+			instance.Spec.BmhNamespace, namespaces.BmhEnvVar, namespaces.AllowedEnvVar)
+		r.Log.Error(err, "refusing to reconcile OpenStackBaremetalSet with disallowed bmhNamespace",
+			"instance", instance.Name, "namespace", instance.Namespace)
+		instance.Status.Conditions.Set(condition.FalseCondition(
+			condition.InputReadyCondition,
+			condition.ErrorReason,
+			condition.SeverityError,
+			condition.InputReadyErrorMessage,
+			err.Error()))
+		return ctrl.Result{}, err
 	}
 
 	// Handle service delete
@@ -336,6 +360,27 @@ func (r *OpenStackBaremetalSetReconciler) reconcileNormal(ctx context.Context, i
 	var passwordSecret *corev1.Secret
 
 	if instance.Spec.PasswordSecret != nil {
+		// CVE-2026-133354 / RHSB-2026-022: never read a secret outside the
+		// custom resource's own namespace. The validating webhook enforces
+		// the same contract, but the controller must not rely on admission
+		// alone: the cross-namespace read used the operator's cluster-wide
+		// Secret privileges and the value was rendered into cloud-init
+		// userdata, so it must be pinned here too, mirroring the
+		// DeploymentSSHSecret handling above.
+		if instance.Spec.PasswordSecret.Namespace != instance.Namespace {
+			err := fmt.Errorf(
+				"spec.passwordSecret namespace %q must be the OpenStackBaremetalSet namespace %q",
+				instance.Spec.PasswordSecret.Namespace, instance.Namespace)
+			l.Error(err, "refusing to read root password secret outside the custom resource namespace",
+				"instance", instance.Name, "namespace", instance.Namespace)
+			instance.Status.Conditions.Set(condition.FalseCondition(
+				condition.InputReadyCondition,
+				condition.ErrorReason,
+				condition.SeverityError,
+				condition.InputReadyErrorMessage,
+				err.Error()))
+			return ctrl.Result{}, err
+		}
 		passwordSecret, hash, err = oko_secret.GetSecret(
 			ctx, helper, instance.Spec.PasswordSecret.Name,
 			instance.Spec.PasswordSecret.Namespace)

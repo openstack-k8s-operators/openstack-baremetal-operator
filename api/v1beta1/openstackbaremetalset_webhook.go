@@ -28,6 +28,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	metal3v1 "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	"github.com/openstack-k8s-operators/lib-common/modules/common/labels"
+	"github.com/openstack-k8s-operators/openstack-baremetal-operator/api/namespaces"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -72,6 +73,12 @@ func (r *OpenStackBaremetalSet) ValidateCreate() (admission.Warnings, error) {
 	// Validate secret reference namespaces
 	err := r.ValidateSecretNamespaces()
 	if err != nil {
+		return nil, err
+	}
+	//
+	// CVE-2026-133354: only permit BMH namespaces the admin opted in
+	//
+	if err := r.ValidateBmhNamespace(); err != nil {
 		return nil, err
 	}
 	//
@@ -120,6 +127,21 @@ func (r *OpenStackBaremetalSet) ValidateSecretNamespaces() error {
 	return nil
 }
 
+// ValidateBmhNamespace checks that spec.bmhNamespace is within the
+// admin-configured namespace allowlists (CVE-2026-133354 / RHSB-2026-022):
+// either OPENSTACK_BMH_NAMESPACES or OPENSTACK_ALLOWED_NAMESPACES. Without
+// this check a custom resource could steer the operator at BareMetalHosts -
+// power control and image provisioning of physical machines - in a namespace
+// the admin did not opt in.
+func (r *OpenStackBaremetalSet) ValidateBmhNamespace() error {
+	if !namespaces.BmhAllowed(r.Spec.BmhNamespace) {
+		return fmt.Errorf(
+			"spec.bmhNamespace %q is not in the %s or %s allowlists",
+			r.Spec.BmhNamespace, namespaces.BmhEnvVar, namespaces.AllowedEnvVar)
+	}
+	return nil
+}
+
 // Validate implements OpenStackBaremetalSetTemplateSpec validation
 func (spec OpenStackBaremetalSetTemplateSpec) ValidateTemplate(oldCount int, oldSpec OpenStackBaremetalSetTemplateSpec) error {
 	if oldCount > 0 &&
@@ -147,6 +169,13 @@ func (r *OpenStackBaremetalSet) ValidateUpdate(old runtime.Object) (admission.Wa
 	}
 
 	if err := r.ValidateSecretNamespaces(); err != nil {
+		return nil, err
+	}
+
+	//
+	// CVE-2026-133354: only permit BMH namespaces the admin opted in
+	//
+	if err := r.ValidateBmhNamespace(); err != nil {
 		return nil, err
 	}
 

@@ -16,11 +16,13 @@ limitations under the License.
 package functional
 
 import (
+	"os"
 	"strings"
 
 	metal3v1 "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	. "github.com/onsi/ginkgo/v2" //revive:disable:dot-imports
 	. "github.com/onsi/gomega"    //revive:disable:dot-imports
+	"github.com/openstack-k8s-operators/openstack-baremetal-operator/api/namespaces"
 	baremetalv1 "github.com/openstack-k8s-operators/openstack-baremetal-operator/api/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	k8s_errors "k8s.io/apimachinery/pkg/api/errors"
@@ -30,6 +32,7 @@ import (
 	. "github.com/openstack-k8s-operators/lib-common/modules/common/test/helpers"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
@@ -1356,6 +1359,42 @@ var _ = Describe("BaremetalSet Test", func() {
 				g.Expect(k8s_errors.IsNotFound(
 					th.K8sClient.Get(th.Ctx, networkDataSecretName, &corev1.Secret{}))).To(BeTrue())
 			}, th.Timeout, th.Interval).Should(Succeed())
+		})
+	})
+
+	When("A BaremetalSet with a bmhNamespace outside the allowlist", func() {
+		It("should refuse to reconcile it", func() {
+			DeferCleanup(th.DeleteInstance, CreateBaremetalHost(bmhName))
+			bmh := GetBaremetalHost(bmhName)
+			Eventually(func(g Gomega) {
+				bmh.Status.Provisioning.State = metal3v1.StateAvailable
+				g.Expect(th.K8sClient.Status().Update(th.Ctx, bmh)).To(Succeed())
+			}, th.Timeout, th.Interval).Should(Succeed())
+
+			DeferCleanup(th.DeleteInstance, CreateSSHSecret(deploymentSecretName))
+			DeferCleanup(th.DeleteInstance, CreateBaremetalSet(baremetalSetName, DefaultBaremetalSetSpec(bmhName, false)))
+
+			// Restore the allowlist before the deferred cleanups run, so
+			// that deleting the custom resource is not blocked by the
+			// controller guard (the env var is read on every validation and
+			// reconcile).
+			DeferCleanup(func() {
+				Expect(os.Setenv(
+					namespaces.BmhEnvVar,
+					strings.Join([]string{namespace, secondaryNamespace}, ","),
+				)).To(Succeed())
+			})
+
+			// CVE-2026-133354: narrow the allowlists so the existing custom
+			// resource's spec.bmhNamespace is no longer in them and check the
+			// controller refuses to act on it, even though admission already
+			// accepted the object.
+			Expect(os.Setenv(namespaces.BmhEnvVar, secondaryNamespace)).To(Succeed())
+			Expect(os.Unsetenv(namespaces.AllowedEnvVar)).To(Succeed())
+
+			_, err := baremetalSetReconciler.Reconcile(
+				th.Ctx, ctrl.Request{NamespacedName: baremetalSetName})
+			Expect(err).Should(MatchError(ContainSubstring(namespaces.BmhEnvVar)))
 		})
 	})
 })
